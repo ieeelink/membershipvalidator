@@ -1,0 +1,114 @@
+:root {
+  color-scheme: light;
+
+  /* ---------- Surfaces ---------- */
+  --bg:        #EEEEEC;  /* page canvas (warm grey) */
+  --frame:     #F5F5F3;  /* desktop app frame, ≥1280px only */
+  --card:      #FAFAF9;  /* default card */
+  --raised:    #FFFFFF;  /* floating pills, inputs, tooltips, active segment */
+  --sunken:    #E7E7E4;  /* meter tracks, segmented control background, skeletons */
+
+  /* ---------- Ink ---------- */
+  --ink:       #111111;  /* primary text, active numbers, primary buttons */
+  --ink-2:     #3A3A3A;  /* secondary text, chip text */
+  --muted:     #6B6B6B;  /* labels, metadata (≥4.5:1 on --bg and --card) */
+  --faint:     #8C8C8C;  /* inactive LARGE numbers only (≥24px), on cards only */
+  --line:        rgba(17, 17, 17, .07);
+  --line-strong: rgba(17, 17, 17, .12);
+
+  /* ---------- Accent (data + selection, never buttons) ---------- */
+  --accent:        #2F5BFF;
+  --accent-strong: #1E3BD6;
+  --accent-deep:   #2B1E9E;  /* gradient end, Zentra indigo */
+  --accent-tint:   #C9D5FF;  /* connectors, markers, light bars */
+  --accent-soft:   #EEF2FF;  /* active-column glow, selected row */
+
+  /* ---------- Status ---------- */
+  --ok:   #146F4B;  --ok-fill:   #2BB673;  --ok-soft:   #E3F5EC;   /* completed, approved, active */
+  --warn: #9A5B00;  --warn-fill: #F2B53A;  --warn-soft: #FDF1D6;   /* pending, expiring, low balance */
+  --bad:  #A93A23;  --bad-fill:  #E8603C;  --bad-soft:  #FCE7E0;   /* failed, declined, rejected */
+  /* neutral status (revoked, expired, paused) uses --ink-2 on --sunken */
+
+  /* ---------- Categorical (charts only, fixed order) ----------
+     Ticket types get a colour by creation order and keep it everywhere (charts, swatches, bars):
+     1st type created --c-1, 2nd --c-3, then --c-2, --c-4, --c-5 (lib/ticketColors.ts). */
+  --c-1: #2F5BFF;  /* blue   */
+  --c-2: #2BB673;  /* green  */
+  --c-3: #E5609A;  /* pink   */
+  --c-4: #7B5CF0;  /* purple */
+  --c-5: #F2B53A;  /* amber  */
+
+  /* ---------- Channels for translucent overlays: rgb(var(--white-rgb) / .6) ---------- */
+  --white-rgb: 255 255 255;
+  --ink-rgb:   17 17 17;
+  --scrim-rgb: 12 18 70;   /* the student confirmation card's scrim */
+  --on-dark:   #fff;       /* text and icons on ink, accent or a loud card's dark part */
+
+  /* ---------- Loud surfaces (max one per screen) ---------- */
+  --grad-insight:
+    radial-gradient(110% 80% at 100% 0%, #F4A97C 0%, rgba(244,169,124,0) 55%),
+    radial-gradient(90% 90% at 0% 100%, #16237A 0%, rgba(22,35,122,0) 65%),
+    linear-gradient(155deg, #E7C2A8 0%, #7D9BE0 50%, #1E2F86 100%);
+  --grad-soon: linear-gradient(160deg, #FBE38E 0%, #F4CF52 100%);
+  /* quiet gradient, not counted as loud */
+  --grad-soft: linear-gradient(180deg, #FFFFFF 0%, #E8F1FB 100%);
+
+  /* ---------- Type ---------- */
+  --font-sans: "Geist", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-mono: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --fs-display: clamp(2.5rem, 1.75rem + 3.2vw, 4.5rem);    /* 40 → 72  page title */
+  --fs-hero:    clamp(2.75rem, 1.9rem + 3.6vw, 4.75rem);   /* 44 → 76  hero number */
+  --fs-num-lg:  clamp(2rem, 1.6rem + 1.7vw, 3rem);         /* 32 → 48  card number */
+  --fs-num-md:  clamp(1.5rem, 1.3rem + .8vw, 2rem);        /* 24 → 32  funnel / row numbers */
+  --fs-title:   clamp(1.25rem, 1.1rem + .6vw, 1.625rem);   /* 20 → 26  major card title */
+  --fs-body:    0.9375rem;  /* 15 */
+  --fs-label:   0.8125rem;  /* 13 */
+  --fs-micro:   0.75rem;    /* 12 */
+
+  --tr-display: -0.045em;
+  --tr-num:     -0.035em;
+  --tr-title:   -0.02em;
+
+  /* ---------- Space (8pt, 4 for fine-tuning) ---------- */
+  --s-1: 4px;  --s-2: 8px;  --s-3: 12px; --s-4: 16px; --s-5: 20px;
+  --s-6: 24px; --s-8: 32px; --s-10: 40px; --s-12: 48px; --s-16: 64px;
+
+  /* ---------- Radius ---------- */
+  --r-chip:  10px;   /* rectangular chips, timeline day cells */
+  --r-inner: 14px;   /* inputs, inner tiles, list hover areas */
+  --r-card:  24px;   /* cards */
+  --r-sheet: 28px;   /* dialogs, bottom sheets */
+  --r-frame: 32px;   /* desktop app frame */
+  --r-pill:  999px;  /* buttons, chips, nav, segmented, avatars */
+
+  /* ---------- Shadow ---------- */
+  --sh-card:  0 1px 2px rgba(17,17,17,.04), 0 8px 24px -12px rgba(17,17,17,.08);
+  --sh-float: 0 2px 4px rgba(17,17,17,.04), 0 10px 24px -8px rgba(17,17,17,.16);
+  --sh-ink:   inset 0 1px 0 rgba(255,255,255,.14), 0 1px 2px rgba(0,0,0,.2), 0 8px 18px -6px rgba(0,0,0,.4);
+  --sh-sheet: 0 -8px 40px -8px rgba(17,17,17,.18);
+
+  /* ---------- Motion ---------- */
+  --ease:   cubic-bezier(.2, .8, .2, 1);
+  --t-fast: 120ms;
+  --t-base: 200ms;
+  --t-slow: 400ms;
+
+  /* ---------- Layout ---------- */
+  --container: 1240px;
+  --gutter:    16px;
+  --tabbar-h:  64px;
+  --tap:       44px;   /* minimum tap target */
+}
+
+:root {
+  --ink-pill-bg: linear-gradient(180deg, #2C2C2C 0%, #111111 100%);
+  --dialog-inset: 28px;
+  --field-height: 48px;
+  --row-height: 52px;
+  --list-height: 60px;
+  --table-button: 36px;
+  --table-header: 40px;
+  --dot: 6px;
+  --control-font: 1rem;
+}
