@@ -21,10 +21,10 @@ export function phoneKey(value: string) {
   const text = clean(value)
   if (!/^\+?[\d\s().-]+$/.test(text)) return ''
   const digits = text.replace(/\D/g, '')
-  if (/^(?:0091|91|0)[6-9]\d{9}$/.test(digits) && (!text.startsWith('+') || digits.startsWith('91'))) {
-    return digits.slice(-10)
-  }
-  return digits.length >= 7 ? digits : ''
+  if (/^(?:0091|91|0)(\d)\1{9}$/.test(digits)) return ''
+  const indianMobile = /^(?:0091|91|0)[6-9]\d{9}$/.test(digits) && (!text.startsWith('+') || digits.startsWith('91'))
+  const normalized = indianMobile ? digits.slice(-10) : digits
+  return /^\d{7,15}$/.test(normalized) && !/^(\d)\1+$/.test(normalized) ? normalized : ''
 }
 
 export function memberTicket(value: string) {

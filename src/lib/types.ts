@@ -42,7 +42,13 @@ export interface Config {
 export interface Candidate {
   member: number
   id: Comparison
-  name: { score: number; match: Comparison; strong: boolean }
+  name: {
+    score: number
+    match: Comparison
+    strong: boolean
+    convincing: boolean
+    variation?: 'reordered' | 'omission' | 'initials' | 'joined' | 'spelling'
+  }
   email: Comparison
   college: Comparison
   phone: Comparison

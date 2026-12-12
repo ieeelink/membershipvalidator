@@ -50,22 +50,30 @@ const anchor = (word: string) => word.length >= 3
 function compareName(a: string, b: string): Candidate['name'] {
   const left = tokens(a)
   const right = tokens(b)
-  if (!left.length || !right.length) return { score: 0, match: 'Missing', strong: false }
+  if (!left.length || !right.length) return { score: 0, match: 'Missing', strong: false, convincing: false }
   const full = Math.min(left.filter(anchor).length, right.filter(anchor).length)
   const sortedA = left.toSorted().join(' ')
   const sortedB = right.toSorted().join(' ')
   if (sortedA === sortedB) {
-    return { score: 100, match: 'Exact', strong: full >= 2 || (full === 1 && left.length >= 3) }
+    const convincing = full >= 2 || (full === 1 && left.length >= 3 && left.filter(word => word.length === 1).length >= 2)
+    const compatibleInitial = !convincing && full === 1 && left.some(word => word.length === 1)
+    return {
+      score: 100, match: 'Exact', strong: convincing || compatibleInitial, convincing,
+      variation: compatibleInitial ? 'initials' : left.join(' ') === right.join(' ') ? undefined : 'reordered',
+    }
   }
   if (left.join('') === right.join('') && Math.max(left.filter(anchor).length, right.filter(anchor).length) >= 2) {
-    return { score: 97, match: 'Fuzzy', strong: true }
+    return { score: 97, match: 'Fuzzy', strong: true, convincing: true, variation: 'joined' }
   }
   const pairs = left.flatMap((x, i) => right.map((y, j) => {
+    const initial = x !== y && x[0] === y[0] && (x.length === 1 || y.length === 1)
     let score = 0
     if (x === y) score = 1
-    else if (x[0] === y[0] && (x.length === 1 || y.length === 1)) score = .82
-    else if (Math.min(x.length, y.length) >= 4 && editDistance(x, y) <= 1 && jaroWinkler(x, y) >= .77) score = .88
-    return { i, j, score, full: anchor(x) && anchor(y) }
+    else if (initial) score = .82
+    else if (anchor(x) && anchor(y) && editDistance(x, y) === 1 && jaroWinkler(x, y) >= .77) {
+      score = Math.min(x.length, y.length) === 3 ? .82 : .88
+    }
+    return { i, j, score, initial, full: anchor(x) && anchor(y) }
   })).filter(pair => pair.score > 0).sort((a, b) => b.score - a.score)
   const usedLeft = new Set<number>()
   const usedRight = new Set<number>()
@@ -77,22 +85,34 @@ function compareName(a: string, b: string): Candidate['name'] {
   })
   const coverage = joined.reduce((sum, pair) => sum + pair.score, 0) / Math.min(left.length, right.length)
   const difference = Math.abs(left.length - right.length)
-  const strong = coverage >= .88 && difference <= 2 && (
-    joined.filter(pair => pair.full).length >= 2 ||
-    (joined.length >= 2 && joined.some(pair => pair.full && pair.score === 1) && difference <= 1)
-  )
+  const exactFull = joined.filter(pair => pair.full && pair.score === 1).length
+  const coversShorter = joined.length === Math.min(left.length, right.length)
+  const omission = difference > 0 && coversShorter && exactFull >= 2 && joined.every(pair => pair.score === 1)
+  const initials = coversShorter && exactFull >= 1 && joined.some(pair => pair.initial)
+  let convincing = false
+  if (omission) {
+    const [longer, used] = left.length > right.length ? [left, usedLeft] : [right, usedRight]
+    const firstShared = Math.min(...used)
+    const lastShared = Math.max(...used)
+    // Missing interior components or standalone initials need no corroboration when two full components agree.
+    convincing = longer.every((word, index) => used.has(index) || word.length === 1 || (index > firstShared && index < lastShared))
+  }
+  const strong = omission || (coversShorter && coverage >= .88 && difference <= 2 &&
+    (joined.filter(pair => pair.full).length >= 2 || initials))
   const score = Math.round(Math.min(99, 100 * Math.max(
     coverage * (1 - Math.min(.25, difference * .04)),
     .72 * Math.max(jaroWinkler(sortedA, sortedB), jaroWinkler(left.join(' '), right.join(' '))),
   )))
-  return { score, strong, match: strong || score >= 82 ? 'Fuzzy' : 'Different' }
+  const variation = omission ? 'omission' : initials ? 'initials' : strong ? 'spelling' : undefined
+  return { score, strong, convincing, variation, match: strong || score >= 82 ? 'Fuzzy' : 'Different' }
 }
 
 export function nameSimilarity(name: string, variants: string[]) {
+  const strength = (value: Candidate['name']) => value.convincing ? 2 : value.strong ? 1 : 0
   return variants.reduce<Candidate['name']>((best, variant) => {
     const next = compareName(name, variant)
-    return Number(next.strong) > Number(best.strong) || (next.strong === best.strong && next.score > best.score) ? next : best
-  }, { score: 0, match: 'Missing', strong: false })
+    return strength(next) > strength(best) || (strength(next) === strength(best) && next.score > best.score) ? next : best
+  }, { score: 0, match: 'Missing', strong: false, convincing: false })
 }
 
 export const equality = (a: string, b: string): Comparison => !a || !b ? 'Missing' : a === b ? 'Exact' : 'Different'

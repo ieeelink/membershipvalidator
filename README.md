@@ -22,7 +22,7 @@ Open [http://127.0.0.1:5173](http://127.0.0.1:5173). To verify the code, run `np
 
 ## How decisions work
 
-Automatic verification requires an exact normalized membership ID, convincing name evidence and eligibility. Strong fuzzy name matches also need a matching email or college. Ordinary email and college differences are acceptable. Email ownership conflicts, duplicate claims and uncertain identity or eligibility go to manual review. A clearly ineligible match can be marked not verified. With complete coverage, an entered ID and no plausible match can also be marked not verified. Non-member tickets are not applicable. Manual decisions and the automatic outcome are exported separately.
+Automatic verification requires an exact normalized membership ID, identity evidence and eligibility. A convincing full name can verify on its own, including reordered components and omitted middle names. Strong spelling variations can verify with a matching email, phone or college. Compatible initials need a matching email or phone. Missing optional fields and ordinary differences in email, phone or college are acceptable. Email ownership conflicts, duplicate claims and uncertain identity or eligibility go to manual review. A clearly ineligible match can be marked not verified. With complete coverage, an entered ID and no plausible match can also be marked not verified. Non-member tickets are not applicable. Manual decisions and the automatic outcome are exported separately.
 
 ## Privacy
 

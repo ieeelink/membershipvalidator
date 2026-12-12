@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import Papa from 'papaparse'
 import * as XLSX from 'xlsx'
 import { exportCsv, exportHeaders } from '../src/lib/export'
-import { memberTicket, membershipId } from '../src/lib/normalize'
+import { memberTicket, membershipId, phoneKey } from '../src/lib/normalize'
 import { parseRegistrations, readWorkbook } from '../src/lib/parse'
 import { collegeMatcher, nameSimilarity } from '../src/lib/similarity'
 import { makeDecision, validate } from '../src/lib/validate'
@@ -44,14 +44,84 @@ test('college differences warn and do not block a convincing exact name', () => 
 })
 
 test('handles name variations and requires evidence beyond an ID', () => {
-  assert.equal(run({ name: 'Muhammed Basith K' }).status, 'VERIFIED')
-  assert.equal(run({ name: 'Muhammed Basith K', college: 'Unknown' }).status, 'MANUAL_REVIEW')
+  assert.equal(run({ name: 'Muhammed Basith K', phone: '' }).status, 'VERIFIED')
+  assert.equal(run({ name: 'Muhammed Basith K', college: 'Unknown', phone: '' }).status, 'MANUAL_REVIEW')
   assert.equal(run({ name: 'Basith K Mohammed' }).status, 'VERIFIED')
   assert.equal(run({ name: 'A' }).status, 'MANUAL_REVIEW')
   assert.equal(nameSimilarity('Anjali S', ['Anjali Suresh']).strong, true)
   assert.equal(nameSimilarity('K. M. Basith', ['Basith K M']).match, 'Exact')
   assert.equal(nameSimilarity('Abhinavkrishna', ['Abhinav Krishna']).strong, true)
   assert.equal(nameSimilarity('Mhoammed Basith', ['Mohammed Basith']).strong, true)
+})
+
+test('exact name and contact details verify when the master school is blank', () => {
+  const result = run({ email: member.email }, [{ ...member, college: '' }])
+  assert.equal(result.status, 'VERIFIED')
+  assert.equal(result.matched?.name.score, 100)
+  assert.equal(result.matched?.college, 'Missing')
+  assert.equal(result.confidence, 'HIGH')
+  assert.ok(codes(result).includes('ID_PHONE_MATCH'))
+})
+
+test('omitted middle initial verifies at 96 even with a different email and blank master school', () => {
+  const master = { ...member, name: 'Felix K Mathew', names: ['Felix K Mathew'], college: '' }
+  const result = run({ name: 'Felix Mathew' }, [master])
+  assert.equal(result.status, 'VERIFIED')
+  assert.equal(result.matched?.name.score, 96)
+  assert.equal(result.matched?.email, 'Different')
+  assert.equal(result.matched?.phone, 'Exact')
+  assert.equal(result.confidence, 'HIGH')
+  assert.ok(codes(result).includes('NAME_COMPONENTS_MATCH'))
+  assert.ok(codes(result).includes('ID_PHONE_MATCH'))
+
+  const noContact = run({ name: 'Mathew Felix', email: '', phone: '', college: '' }, [
+    { ...master, name: 'Felix Joseph Mathew', names: ['Felix Joseph Mathew'] },
+  ])
+  assert.equal(noContact.status, 'VERIFIED')
+  assert.equal(noContact.confidence, 'HIGH')
+  assert.equal(run({ phone: '7000000001', college: '' }).status, 'VERIFIED')
+})
+
+test('expanded initials and minor spelling changes use matching contact evidence', () => {
+  const master = { ...member, name: 'Felix Mathew', names: ['Felix Mathew'], college: '' }
+  const initials = run({ name: 'Felix M' }, [master])
+  assert.equal(initials.status, 'VERIFIED')
+  assert.ok(codes(initials).includes('NAME_INITIALS_MATCH'))
+  assert.equal(run({ name: 'Felix M', phone: '', email: master.email }, [master]).status, 'VERIFIED')
+  assert.equal(run({ name: 'Felix M', phone: '' }, [{ ...master, college: member.college }]).status, 'MANUAL_REVIEW')
+
+  const spelling = run({ name: 'Felix Matthew' }, [master])
+  assert.equal(spelling.status, 'VERIFIED')
+  assert.ok(spelling.matched!.name.score >= 90)
+  assert.equal(spelling.confidence, 'HIGH')
+  assert.ok(spelling.reasons.some(reason => reason.code === 'NAME_FUZZY_MATCH' && reason.text.includes('exact phone match')))
+  assert.equal(run({ name: 'Felix Matthew', phone: '' }, [master]).status, 'MANUAL_REVIEW')
+  const shortSpelling = run({ name: 'Ria Mathew' }, [{ ...master, name: 'Riya Mathew', names: ['Riya Mathew'] }])
+  assert.equal(shortSpelling.status, 'VERIFIED')
+  assert.equal(shortSpelling.matched?.name.score, 91)
+  for (const name of ['F M', 'Felix', 'Felix George']) {
+    assert.equal(run({ name, email: master.email }, [master]).status, 'MANUAL_REVIEW')
+  }
+  assert.equal(run({ name: 'Felix Matthew' }, [{ ...master, status: 'Inactive' }]).status, 'NOT_VERIFIED')
+})
+
+test('normalizes Indian mobile numbers and ignores repeated-digit placeholders', () => {
+  const number = '6000000001'
+  for (const value of [number, '+91 60000-00001', '0091 (60000) 00001', '0 6000000001']) {
+    assert.equal(phoneKey(value), number)
+  }
+  assert.equal(phoneKey('+91 0000000000'), '')
+  assert.equal(phoneKey('0000000000'), '')
+  assert.equal(phoneKey('+91 9999999999'), '')
+})
+
+test('shared phone numbers are neutral unless a second identity also has convincing name evidence', () => {
+  const other = { ...member, id: '98765432', name: 'Another Student', names: ['Another Student'], email: '' }
+  assert.equal(run({}, [member, other]).status, 'VERIFIED')
+  const alternate = run({}, [member, { ...other, name: member.name, names: member.names, college: '' }])
+  assert.equal(alternate.status, 'MANUAL_REVIEW')
+  assert.ok(codes(alternate).includes('MULTIPLE_CANDIDATES'))
+  assert.equal(alternate.confidence, 'LOW')
 })
 
 test('wrong and missing IDs require manual review even with an exact email', () => {
@@ -76,6 +146,8 @@ test('flags all duplicate claimants and links related tickets', () => {
   }
   const inferred = validate([registration, { ...registration, ticket: '0002', memberId: '', email: member.email }], [member], config)
   assert.ok(inferred.every(r => codes(r).includes('DUPLICATE_IDENTITY')))
+  const phoneDuplicate = validate([registration, { ...registration, ticket: '0003', memberId: '' }], [member], config)
+  assert.ok(phoneDuplicate.every(r => r.status === 'MANUAL_REVIEW' && codes(r).includes('DUPLICATE_IDENTITY')))
 })
 
 test('confirmed inactive memberships and old renewal years fail, while unclear eligibility goes to review', () => {

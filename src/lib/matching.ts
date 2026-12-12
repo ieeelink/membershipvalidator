@@ -14,9 +14,18 @@ function keys(name: string) {
   return new Set([nameKey(name), compact, ...normalized.split(' ').filter(token => token.length >= 4 && token.length <= 32).flatMap(deletions)])
 }
 
+export function identityEvidence({ name, email, phone, college }: Pick<Candidate, 'name' | 'email' | 'phone' | 'college'>) {
+  if (name.convincing) return 'name'
+  if (!name.strong) return undefined
+  if (email === 'Exact') return 'email'
+  if (phone === 'Exact') return 'phone'
+  if (name.variation !== 'initials' && (college === 'Exact' || college === 'Fuzzy')) return 'college'
+}
+
 export function makeMatcher(members: Member[], regs: Registration[], config: Config) {
   const ids = new Map<string, number[]>()
   const emails = new Map<string, number[]>()
+  const phones = new Map<string, number[]>()
   const emailTypos = new Map<string, number[]>()
   const names = new Map<string, number[]>()
   const colleges = new Map<string, number[]>()
@@ -30,8 +39,9 @@ export function makeMatcher(members: Member[], regs: Registration[], config: Con
       ? deletions(parts[0]).map(key => key + '@' + parts[1]) : []
   }
   members.forEach((member, index) => {
-    const { id, email } = normalized[index]
+    const { id, email, phone } = normalized[index]
     if (id) add(ids, id, index)
+    if (phone) add(phones, phone, index)
     if (email) {
       add(emails, email, index)
       for (const key of emailKeys(email)) add(emailTypos, key, index)
@@ -46,9 +56,10 @@ export function makeMatcher(members: Member[], regs: Registration[], config: Con
   function find(reg: Registration) {
     const id = membershipId(reg.memberId)
     const email = emailKey(reg.email)
+    const phoneNumber = phoneKey(reg.phone)
     const exact = id ? ids.get(id) ?? [] : []
     const emailOwners = email ? emails.get(email) ?? [] : []
-    const possible = new Set([...exact, ...emailOwners])
+    const possible = new Set([...exact, ...emailOwners, ...(phones.get(phoneNumber) ?? [])])
     const typo = new Set<number>()
     if (/^\d{4,24}$/.test(id)) {
       const variants = new Set(deletions(id))
@@ -96,7 +107,7 @@ export function makeMatcher(members: Member[], regs: Registration[], config: Con
       const idMatch = typo.has(index) ? 'Fuzzy' : equality(id, stored.id)
       const emailMatch = equality(email, stored.email)
       const college = schools.compare(reg.college, member.college)
-      const phone = equality(phoneKey(reg.phone), stored.phone)
+      const phone = equality(phoneNumber, stored.phone)
       const similarEmail = Boolean(email && stored.email && email.split('@')[0].length >= 5 && editDistance(email, stored.email) <= 1)
       if (idMatch !== 'Exact' && idMatch !== 'Fuzzy' && emailMatch !== 'Exact' && !name.strong && !similarEmail &&
         !(name.score >= 82 && (college === 'Exact' || college === 'Fuzzy' || phone === 'Exact'))) continue
@@ -104,14 +115,15 @@ export function makeMatcher(members: Member[], regs: Registration[], config: Con
       const year = /^\d{4}$/.test(member.year) ? Number(member.year) : 0
       const eligibility = active.has(status) && year ? year >= config.year ? 'Eligible' : 'Ineligible'
         : ineligible.has(status) && !active.has(status) ? 'Ineligible' : 'Unknown'
-      const support = emailMatch === 'Exact' || college === 'Exact' || college === 'Fuzzy'
-      const confidence = name.strong && (idMatch === 'Exact' || emailMatch === 'Exact') ? 'HIGH'
-        : name.strong || idMatch === 'Exact' || emailMatch === 'Exact' || support && name.score >= 82 ? 'MEDIUM' : 'LOW'
+      const contact = emailMatch === 'Exact' || phone === 'Exact'
+      const evidence = identityEvidence({ name, email: emailMatch, phone, college })
+      const confidence = evidence && (idMatch === 'Exact' || contact) ? 'HIGH'
+        : name.strong || contact || (idMatch === 'Exact' && name.match !== 'Different') ? 'MEDIUM' : 'LOW'
       candidates.push({ member: index, id: idMatch, name, email: emailMatch, college, phone, eligibility, confidence })
     }
     const rank = (c: Candidate) => Number(c.id === 'Exact') * 1000 + Number(c.email === 'Exact') * 180 +
-      Number(c.name.strong) * 110 + c.name.score + Number(c.id === 'Fuzzy') * 45 +
-      Number(c.college === 'Exact' || c.college === 'Fuzzy') * 12 + Number(c.phone === 'Exact') * 8
+      Number(c.phone === 'Exact') * 160 + Number(c.name.strong) * 110 + c.name.score +
+      Number(c.id === 'Fuzzy') * 45 + Number(c.college === 'Exact' || c.college === 'Fuzzy') * 12
     candidates.sort((a, b) => rank(b) - rank(a) || a.member - b.member)
     return { candidates, exact, emailOwners }
   }

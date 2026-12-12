@@ -1,11 +1,10 @@
-import { add, makeMatcher } from './matching'
+import { add, identityEvidence, makeMatcher } from './matching'
 import { membershipId } from './normalize'
 import type { Candidate, Config, Decision, Member, Reason, Registration, Result, Status } from './types'
 
 const reason = (code: string, text: string, kind: Reason['kind'] = 'issue'): Reason => ({ code, text, kind })
 const supportsCollege = (candidate: Candidate) => candidate.college === 'Exact' || candidate.college === 'Fuzzy'
-const confirmedName = (candidate: Candidate) => candidate.name.strong &&
-  (candidate.name.match === 'Exact' || candidate.email === 'Exact' || supportsCollege(candidate))
+const hasContactMatch = (candidate: Candidate) => candidate.email === 'Exact' || candidate.phone === 'Exact'
 
 export function validate(rows: Registration[], members: Member[], config: Config, progress = (_done: number) => {}) {
   const match = makeMatcher(members, rows, config)
@@ -31,11 +30,13 @@ export function validate(rows: Registration[], members: Member[], config: Config
     const conflict = exact.length > 1 || Boolean(top && match.normalized[top.member].id &&
       (match.ids.get(match.normalized[top.member].id)?.length ?? 0) > 1)
     const emailConflict = Boolean(exact.length && emailOwners.some(owner => !exact.includes(owner))) || emailOwners.length > 1
-    const credible = candidates.filter(c => c.name.strong && (
-      c.id === 'Exact' || c.email === 'Exact' || c.id === 'Fuzzy' ||
-      c.name.match === 'Exact' && (supportsCollege(c) || !exact.length)
-    ))
-    const multiple = credible.length > 1 || Boolean(direct && candidates.some(c => c.member !== direct.member && c.email === 'Exact' && c.name.strong))
+    const evidence = direct && identityEvidence(direct)
+    const credible = candidates.filter(candidate =>
+      (hasContactMatch(candidate) && Boolean(identityEvidence(candidate))) ||
+      (candidate.name.convincing && (candidate.id === 'Fuzzy' || supportsCollege(candidate) || !exact.length)) ||
+      (candidate.id === 'Fuzzy' && identityEvidence(candidate) === 'college')
+    )
+    const multiple = evidence ? credible.some(candidate => candidate.member !== direct.member) : credible.length > 1
     if (conflict) note('MASTER_RECORD_CONFLICT', 'The master contains multiple records for a relevant membership ID.')
     if (emailConflict) note('EMAIL_CONFLICT', 'The registration email is associated with a different or multiple master records.')
     if (multiple) note('MULTIPLE_CANDIDATES', 'More than one master record has plausible identity evidence.')
@@ -43,10 +44,25 @@ export function validate(rows: Registration[], members: Member[], config: Config
     else if (!exact.length) note('ID_NOT_FOUND', 'The entered membership ID has no exact match.')
     if (!exact.length && candidates.some(c => c.id === 'Fuzzy')) note('ID_POSSIBLE_TYPO', 'A nearby membership ID may help identify this registration.')
     if (direct) {
-      if (direct.name.match === 'Exact' && direct.name.strong) note('ID_NAME_MATCH', 'The membership ID and normalized name match.', 'evidence')
+      const variation = direct.name.variation
+      const nameReasons = {
+        reordered: 'The membership ID and full name match after reordering the name components.',
+        omission: 'The membership ID and full name components agree despite omitted name components.',
+        joined: 'The membership ID and full name match after joining separated name components.',
+      }
+      if (evidence === 'name') {
+        if (variation === 'omission') note('NAME_COMPONENTS_MATCH', nameReasons.omission, 'evidence')
+        else if (variation === 'joined') note('NAME_FUZZY_MATCH', nameReasons.joined, 'evidence')
+        else note('ID_NAME_MATCH', variation === 'reordered' ? nameReasons.reordered : 'The membership ID and normalized name match.', 'evidence')
+      } else if (evidence) {
+        const support = { email: 'an exact email match', phone: 'an exact phone match', college: 'a matching college' }
+        const name = variation === 'initials' ? 'Compatible name initials' : 'A consistent name variation'
+        note(variation === 'initials' ? 'NAME_INITIALS_MATCH' : 'NAME_FUZZY_MATCH',
+          `${name} with ${support[evidence]} corroborates the exact membership ID.`, 'evidence')
+      }
       if (direct.email === 'Exact') note('ID_EMAIL_MATCH', 'The membership ID and email match.', 'evidence')
-      if (direct.name.match === 'Fuzzy' && direct.name.strong) note('NAME_FUZZY_MATCH', 'The names are consistent after accounting for spelling or formatting differences.', 'evidence')
-      if (!confirmedName(direct)) {
+      if (direct.phone === 'Exact') note('ID_PHONE_MATCH', 'The membership ID and normalized phone number match.', 'evidence')
+      if (!evidence) {
         if (direct.name.match === 'Different') note('NAME_MISMATCH', 'The name differs substantially from the record for this ID.')
         else note('INSUFFICIENT_IDENTITY_EVIDENCE', 'The name and supporting fields do not establish identity.')
       }
@@ -54,8 +70,9 @@ export function validate(rows: Registration[], members: Member[], config: Config
       if (direct.college === 'Different') note('COLLEGE_MISMATCH', 'The registration college differs from the master school.', 'warning')
     }
     const clear = !conflict && !emailConflict && !multiple
-    const confirmed = clear && direct && confirmedName(direct) ? direct : undefined
-    const inferred = clear && !exact.length && top?.name.strong && top.email === 'Exact' && Boolean(match.normalized[top.member].id) ? top : undefined
+    const confirmed = clear && evidence ? direct : undefined
+    const inferred = clear && !exact.length && top && identityEvidence(top) && hasContactMatch(top) &&
+      match.normalized[top.member].id ? top : undefined
     const identity = confirmed ?? inferred
     if (identity) {
       add(identities, identity.member, i)
@@ -63,8 +80,10 @@ export function validate(rows: Registration[], members: Member[], config: Config
     }
     let status: Status = 'MANUAL_REVIEW'
     if (confirmed) {
-      if (confirmed.eligibility === 'Eligible') status = 'VERIFIED'
-      else if (confirmed.eligibility === 'Ineligible') {
+      if (confirmed.eligibility === 'Eligible') {
+        status = 'VERIFIED'
+        note('MEMBERSHIP_ELIGIBLE', 'The master status and renewal year meet the eligibility settings.', 'evidence')
+      } else if (confirmed.eligibility === 'Ineligible') {
         status = 'NOT_VERIFIED'
         note('MEMBERSHIP_INACTIVE', 'The status or renewal year does not meet the eligibility settings.')
       } else note('MEMBERSHIP_STATUS_UNKNOWN', 'The master status or renewal year does not establish eligibility.')
@@ -76,6 +95,7 @@ export function validate(rows: Registration[], members: Member[], config: Config
     if (!direct && top?.name.strong) note(top.name.match === 'Exact' ? 'CANDIDATE_NAME_MATCH' : 'NAME_FUZZY_MATCH',
       'A candidate has a consistent name.', 'evidence')
     if (!direct && top?.email === 'Exact') note('CANDIDATE_EMAIL_MATCH', 'A candidate has the same email address.', 'evidence')
+    if (!direct && top?.phone === 'Exact') note('CANDIDATE_PHONE_MATCH', 'A candidate has the same normalized phone number.', 'evidence')
     if (!confirmed && top && top.eligibility === 'Unknown') note('MEMBERSHIP_STATUS_UNKNOWN', 'The leading candidate has an unclear status or renewal year.')
     return {
       status, reasons, candidates: candidates.slice(0, 8), candidateCount: candidates.length, matched: confirmed,
