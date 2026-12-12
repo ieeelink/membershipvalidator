@@ -3,7 +3,7 @@ import { ArrowRight, ChevronDown } from 'lucide-react'
 import { count, dateTime } from './lib/format'
 import { makeDecision, outcome } from './lib/validate'
 import type { Candidate, Decision, Member, Registrations, Result } from './lib/types'
-import { Dialog, labels, StatusChip } from './ui'
+import { categoryLabels, Dialog, labels, StatusChip } from './ui'
 
 export function Review({ index, registrations, members, auto, decision, history, close, select, next, save, undo }: {
   index: number; registrations: Registrations; members: Member[]; auto: Result; decision?: Decision; history: Decision[]
@@ -37,6 +37,7 @@ export function Review({ index, registrations, members, auto, decision, history,
   }
   return <Dialog title={row.name || 'Registration details'} close={close} wide>
     <div className="spread"><span className="mono">{row.ticket || 'No ticket ID'}</span><StatusChip status={final.status} /></div>
+    {final.category && <p>Verification category · {categoryLabels[final.category]}</p>}
     <p className="muted">Automatic result · {labels[auto.status]}{final.manual && ' · Manual decision applied'}</p>
     {auto.status !== 'NOT_APPLICABLE' && <>
       <div className="comparison">

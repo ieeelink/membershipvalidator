@@ -201,3 +201,7 @@ legend { font-size: var(--fs-label); font-weight: 500; margin-bottom: var(--s-2)
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition-duration: var(--t-fast) !important; }
 }
+.review-breakdown { display: grid; gap: var(--s-2); margin-bottom: var(--s-4); }
+.review-breakdown button[aria-pressed=true] { background: var(--accent-soft); }
+.result-select { min-width: var(--tap); justify-content: center; }
+.result-select input { margin: 0; }

@@ -1,11 +1,18 @@
 import { useEffect, useRef, type ReactNode } from 'react'
 import { X } from 'lucide-react'
-import type { Status } from './lib/types'
+import type { Status, VerificationCategory } from './lib/types'
 
 export const labels: Record<Status, string> = {
   VERIFIED: 'Verified', NOT_VERIFIED: 'Not verified', MANUAL_REVIEW: 'Manual review', NOT_APPLICABLE: 'Not applicable',
 }
 export const statuses = Object.keys(labels) as Status[]
+export const categoryLabels: Record<VerificationCategory, string> = {
+  DIRECT_MATCH: 'Direct match',
+  NAME_VARIATION: 'Name variation',
+  ID_TYPO_RESOLVED: 'ID typo resolved',
+  IDENTITY_RECOVERED: 'Identity recovered',
+  MANUAL_APPROVAL: 'Manual approval',
+}
 
 export function StatusChip({ status }: { status: Status }) {
   return <span className={`chip chip--${status.toLowerCase()}`}><i />{labels[status]}</span>

@@ -5,6 +5,7 @@ import { Import } from './Import'
 import { Results } from './Results'
 import { Review } from './Review'
 import { Confirm } from './ui'
+import { outcome } from './lib/validate'
 import { fold, memberTicket, unique } from './lib/normalize'
 import type { Config, Decision, Member, Registrations, Result } from './lib/types'
 import type { Job } from './lib/processing.worker'
@@ -156,6 +157,20 @@ function App() {
   function record(index: number, entry: Decision) {
     setHistory(state => new Map(state).set(index, [...state.get(index) ?? [], entry]))
   }
+  function recordBulk(indexes: number[], entry: Decision) {
+    if (!batch) return
+    setHistory(state => {
+      const updated = new Map(state)
+      for (const index of indexes) {
+        const auto = batch.results[index]
+        const final = outcome(auto, decisions.get(index))
+        if (final.status === 'MANUAL_REVIEW') {
+          updated.set(index, [...state.get(index) ?? [], { ...entry, match: final.match }])
+        }
+      }
+      return updated
+    })
+  }
   const pending = batch?.results.flatMap((result, index) => (decisions.get(index)?.status ?? result.status) === 'MANUAL_REVIEW' ? [index] : []) ?? []
   const next = selected === undefined ? undefined : pending.find(index => index > selected) ?? pending.find(index => index !== selected)
   const currentDecision = selected === undefined ? undefined : decisions.get(selected)
@@ -189,7 +204,7 @@ function App() {
           if (registrations) guard('Run validation again?', 'Run validation', () => start({ kind: 'validate', rows: registrations.rows, members, config }))
         }} stale={stale} /></div>
       {batch && registrations && <div hidden={section !== 'results'}><Results key={batch.at} data={registrations} members={members}
-        results={batch.results} decisions={decisions} validatedAt={batch.at} inspect={setSelected} stale={stale} /></div>}
+        results={batch.results} decisions={decisions} validatedAt={batch.at} inspect={setSelected} applyBulk={recordBulk} stale={stale} /></div>}
     </main>
     {selected !== undefined && batch && registrations && <Review key={selected} index={selected} registrations={registrations}
       members={members} auto={batch.results[selected]} decision={currentDecision} history={history.get(selected) ?? []}

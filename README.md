@@ -20,9 +20,13 @@ Open [http://127.0.0.1:5173](http://127.0.0.1:5173). To verify the code, run `np
 3. Run validation. Search or filter Results, open a record to compare evidence, and use **Next pending review** to move through the queue. Approval and rejection require a reason. You can select a master candidate, reopen a decision for review, or undo it.
 4. Choose **Export CSV** for all rows, a status subset, or the current filters. The complete export preserves the original columns, field values and row order in standard mode. Excel-safe mode adds an apostrophe to formula-like cells. To preserve leading zeros in Excel, import identifier and phone columns as text.
 
+Click a manual review reason to filter pending records. Select individual pending records or the pending records on the current page to review them together. Bulk decisions require a reason and confirmation. Bulk approval also requires acknowledging any displayed duplicate, conflict, eligibility or unresolved-match flags.
+
 ## How decisions work
 
-Automatic verification requires an exact normalized membership ID, identity evidence and eligibility. A convincing full name can verify on its own, including reordered components and omitted middle names. Strong spelling variations can verify with a matching email, phone or college. Compatible initials need a matching email or phone. Missing optional fields and ordinary differences in email, phone or college are acceptable. Email ownership conflicts, duplicate claims and uncertain identity or eligibility go to manual review. A clearly ineligible match can be marked not verified. With complete coverage, an entered ID and no plausible match can also be marked not verified. Non-member tickets are not applicable. Manual decisions and the automatic outcome are exported separately.
+Automatic verification requires a unique eligible master record. An exact ID can verify with a convincing name or a strong name variation supported by a matching email, phone or college. Exact full names with a unique contact can resolve one mistyped ID digit. An exact full name and both contacts can recover a missing ID. A distinctive exact name with a unique email can also recover a missing ID when the master contains no competing identity.
+
+Missing optional information and ordinary differences in email, phone or college are acceptable. Identity conflicts, duplicate claims and uncertain eligibility go to manual review. A clearly ineligible match can be marked not verified. With complete coverage, an entered ID and no plausible match can also be marked not verified. Results and CSV exports show the verification category and the matched IEEE ID separately from the original input. Manual decisions and the automatic outcome are exported separately.
 
 ## Privacy
 
