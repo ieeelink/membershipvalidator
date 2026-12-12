@@ -1,4 +1,4 @@
-import { emailKey, fold, membershipId, phoneKey, words } from './normalize'
+import { emailKey, fold, membershipId, phoneKey, present, words } from './normalize'
 import { collegeMatcher, deletions, editDistance, equality, nameKey, nameSimilarity } from './similarity'
 import type { Candidate, Config, Member, Registration } from './types'
 
@@ -28,9 +28,10 @@ export function makeMatcher(members: Member[], regs: Registration[], config: Con
   const phones = new Map<string, number[]>()
   const emailTypos = new Map<string, number[]>()
   const names = new Map<string, number[]>()
+  const exactNames = new Map<string, number[]>()
   const colleges = new Map<string, number[]>()
   const schools = collegeMatcher([...members.map(m => m.college), ...regs.map(r => r.college)], config.aliases)
-  const active = new Set(config.activeStatuses.map(fold).filter(Boolean))
+  const active = new Set(config.activeStatuses.map(value => fold(present(value))).filter(Boolean))
   const ineligible = new Set(['inactive', 'expired', 'lapsed', 'terminated', 'cancelled', 'canceled', 'deceased', 'resigned', 'ineligible'])
   const normalized = members.map(m => ({ id: membershipId(m.id), email: emailKey(m.email), phone: phoneKey(m.phone), school: schools.key(m.college) }))
   const emailKeys = (email: string) => {
@@ -46,6 +47,7 @@ export function makeMatcher(members: Member[], regs: Registration[], config: Con
       add(emails, email, index)
       for (const key of emailKeys(email)) add(emailTypos, key, index)
     }
+    for (const key of new Set(member.names.map(nameKey))) if (key) add(exactNames, key, index)
     for (const key of new Set(member.names.flatMap(name => [...keys(name)]))) if (key) add(names, key, index)
     const school = normalized[index].school
     if (school) add(colleges, school, index)
@@ -59,7 +61,10 @@ export function makeMatcher(members: Member[], regs: Registration[], config: Con
     const phoneNumber = phoneKey(reg.phone)
     const exact = id ? ids.get(id) ?? [] : []
     const emailOwners = email ? emails.get(email) ?? [] : []
-    const possible = new Set([...exact, ...emailOwners, ...(phones.get(phoneNumber) ?? [])])
+    const phoneOwners = phoneNumber ? phones.get(phoneNumber) ?? [] : []
+    const fullName = nameKey(reg.name)
+    const nameOwners = fullName ? exactNames.get(fullName) ?? [] : []
+    const possible = new Set([...exact, ...emailOwners, ...phoneOwners, ...nameOwners.slice(0, 8)])
     const typo = new Set<number>()
     if (/^\d{4,24}$/.test(id)) {
       const variants = new Set(deletions(id))
@@ -111,8 +116,9 @@ export function makeMatcher(members: Member[], regs: Registration[], config: Con
       const similarEmail = Boolean(email && stored.email && email.split('@')[0].length >= 5 && editDistance(email, stored.email) <= 1)
       if (idMatch !== 'Exact' && idMatch !== 'Fuzzy' && emailMatch !== 'Exact' && !name.strong && !similarEmail &&
         !(name.score >= 82 && (college === 'Exact' || college === 'Fuzzy' || phone === 'Exact'))) continue
-      const status = fold(member.status)
-      const year = /^\d{4}$/.test(member.year) ? Number(member.year) : 0
+      const status = fold(present(member.status))
+      const renewYear = present(member.year)
+      const year = /^\d{4}$/.test(renewYear) ? Number(renewYear) : 0
       const eligibility = active.has(status) && year ? year >= config.year ? 'Eligible' : 'Ineligible'
         : ineligible.has(status) && !active.has(status) ? 'Ineligible' : 'Unknown'
       const contact = emailMatch === 'Exact' || phone === 'Exact'
@@ -125,7 +131,7 @@ export function makeMatcher(members: Member[], regs: Registration[], config: Con
       Number(c.phone === 'Exact') * 160 + Number(c.name.strong) * 110 + c.name.score +
       Number(c.id === 'Fuzzy') * 45 + Number(c.college === 'Exact' || c.college === 'Fuzzy') * 12
     candidates.sort((a, b) => rank(b) - rank(a) || a.member - b.member)
-    return { candidates, exact, emailOwners }
+    return { candidates, exact, emailOwners, phoneOwners, nameOwners }
   }
 
   return { find, ids, normalized }

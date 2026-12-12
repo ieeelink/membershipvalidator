@@ -27,6 +27,7 @@ export interface Registrations {
 }
 
 export type Status = 'VERIFIED' | 'NOT_VERIFIED' | 'MANUAL_REVIEW' | 'NOT_APPLICABLE'
+export type VerificationCategory = 'DIRECT_MATCH' | 'NAME_VARIATION' | 'ID_TYPO_RESOLVED' | 'IDENTITY_RECOVERED' | 'MANUAL_APPROVAL'
 export type Confidence = 'HIGH' | 'MEDIUM' | 'LOW'
 export type Eligibility = 'Eligible' | 'Ineligible' | 'Unknown'
 export type Comparison = 'Exact' | 'Fuzzy' | 'Different' | 'Missing'
@@ -47,6 +48,7 @@ export interface Candidate {
     match: Comparison
     strong: boolean
     convincing: boolean
+    exactFull?: true
     variation?: 'reordered' | 'omission' | 'initials' | 'joined' | 'spelling'
   }
   email: Comparison
@@ -64,6 +66,7 @@ export interface Reason {
 
 export interface Result {
   status: Status
+  category?: VerificationCategory
   reasons: Reason[]
   candidates: Candidate[]
   candidateCount: number

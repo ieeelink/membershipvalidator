@@ -45,7 +45,7 @@ export function jaroWinkler(a: string, b: string) {
 const tokens = (name: string) => words(name).split(' ').filter(Boolean)
 export const nameKey = (name: string) => tokens(name).sort().join(' ')
 export const deletions = (value: string) => [...new Set([value, ...Array.from({ length: value.length }, (_, i) => value.slice(0, i) + value.slice(i + 1))])]
-const anchor = (word: string) => word.length >= 3
+const anchor = (word: string) => /^\p{L}{3,}$/u.test(word)
 
 function compareName(a: string, b: string): Candidate['name'] {
   const left = tokens(a)
@@ -59,6 +59,7 @@ function compareName(a: string, b: string): Candidate['name'] {
     const compatibleInitial = !convincing && full === 1 && left.some(word => word.length === 1)
     return {
       score: 100, match: 'Exact', strong: convincing || compatibleInitial, convincing,
+      exactFull: new Set(left.filter(anchor)).size >= 2 ? true : undefined,
       variation: compatibleInitial ? 'initials' : left.join(' ') === right.join(' ') ? undefined : 'reordered',
     }
   }
@@ -97,7 +98,8 @@ function compareName(a: string, b: string): Candidate['name'] {
     // Missing interior components or standalone initials need no corroboration when two full components agree.
     convincing = longer.every((word, index) => used.has(index) || word.length === 1 || (index > firstShared && index < lastShared))
   }
-  const strong = omission || (coversShorter && coverage >= .88 && difference <= 2 &&
+  if (initials && exactFull >= 2) convincing = true
+  const strong = convincing || omission || (coversShorter && coverage >= .88 && difference <= 2 &&
     (joined.filter(pair => pair.full).length >= 2 || initials))
   const score = Math.round(Math.min(99, 100 * Math.max(
     coverage * (1 - Math.min(.25, difference * .04)),

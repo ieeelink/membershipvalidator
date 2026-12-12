@@ -6,7 +6,7 @@ export const exportHeaders = [
   'Membership Validation', 'Automatic Validation', 'Validation Method', 'Validation Reason', 'Reason Codes',
   'Identity Confidence', 'Matched Member ID', 'Matched Member Name', 'Matched School Name', 'IEEE Status',
   'IEEE Renew Year', 'IEEE Grade', 'ID Match', 'Name Similarity', 'Email Match', 'College Match',
-  'Duplicate Membership', 'Candidate Count', 'Review Notes', 'Reviewed At', 'Validated At',
+  'Duplicate Membership', 'Candidate Count', 'Review Notes', 'Reviewed At', 'Validated At', 'Verification Category',
 ]
 
 export function exportCsv(data: Registrations, members: Member[], results: Result[], decisions: ReadonlyMap<number, Decision>,
@@ -23,7 +23,7 @@ export function exportCsv(data: Registrations, members: Member[], results: Resul
       final.match?.confidence ?? (auto.status === 'NOT_APPLICABLE' ? '' : auto.confidence),
       member?.id ?? '', member?.name ?? '', member?.college ?? '', member?.status ?? '', member?.year ?? '', member?.grade ?? '',
       final.match?.id ?? '', final.match?.name.score ?? '', final.match?.email ?? '', final.match?.college ?? '',
-      auto.duplicate ? 'YES' : 'NO', auto.candidateCount, final.manual?.notes ?? '', final.manual?.at ?? '', validatedAt,
+      auto.duplicate ? 'YES' : 'NO', auto.candidateCount, final.manual?.notes ?? '', final.manual?.at ?? '', validatedAt, final.category ?? '',
     ]
   })
   // Quoting handles delimiters. Excel-safe mode additionally treats formula-like cells as literal text.
