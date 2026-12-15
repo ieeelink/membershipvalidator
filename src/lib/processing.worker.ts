@@ -1,4 +1,5 @@
 import { parseRegistrations, readWorkbook } from './parse'
+import { buildReviewMemory } from './review-memory'
 import { validate } from './validate'
 import type { Config, Member, Registration } from './types'
 
@@ -16,20 +17,21 @@ self.onmessage = async ({ data }: MessageEvent<Job>) => {
         break
       case 'workbook': {
         const book = await readWorkbook(await data.file.arrayBuffer())
-        let members
+        let master
         let error
-        try { members = book.extract(book.sheets[0]) } catch (issue) { error = (issue as Error).message }
-        self.postMessage({ kind: 'workbook', sheets: book.sheets, members, error })
+        try { master = book.extract(book.sheets[0]) } catch (issue) { error = (issue as Error).message }
+        self.postMessage({ kind: 'workbook', sheets: book.sheets, master, error })
         break
       }
       case 'sheet': {
         const book = await readWorkbook(await data.file.arrayBuffer())
-        self.postMessage({ kind: 'sheet', members: book.extract(data.sheet) })
+        self.postMessage({ kind: 'sheet', master: book.extract(data.sheet) })
         break
       }
       case 'validate': {
         const results = validate(data.rows, data.members, data.config, done => self.postMessage({ kind: 'progress', done }))
-        self.postMessage({ kind: 'validate', results })
+        const memory = await buildReviewMemory(data.rows, data.members, results, data.config).catch(() => undefined)
+        self.postMessage({ kind: 'validate', results, memory })
         break
       }
     }

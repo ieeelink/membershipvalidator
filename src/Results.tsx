@@ -3,21 +3,17 @@ import { ArrowDown, ArrowUp, ChevronDown, ChevronLeft, ChevronRight, Download, S
 import { BulkReview } from './BulkReview'
 import { count } from './lib/format'
 import { download, exportCsv, localDate } from './lib/export'
-import { fold } from './lib/normalize'
+import { emptyFilters, filterResults, resultSearch, statusCounts, type ResultRow } from './lib/result-view'
 import { outcome } from './lib/validate'
-import type { Decision, Member, Registrations, Result, Status } from './lib/types'
+import type { ConfirmationCategory, Decision, Member, Registrations, Result, Status } from './lib/types'
 import { categoryLabels, Dialog, labels, StatusChip, statuses } from './ui'
 
 const pageSize = 25
-const columns = ['Ticket ID', 'Student name', 'College', 'Ticket type', 'Entered IEEE ID', 'Matched IEEE ID', 'Validation status', 'Validation reason', 'Verification category']
-const emptyFilters = { search: '', status: '', college: '', ticket: '', reason: '', category: '' }
+const columns = ['Ticket ID', 'Student name', 'College', 'Ticket type', 'Entered IEEE ID', 'Matched IEEE ID', 'Validation status', 'Validation reason', 'Confirmation category', 'Manual decision']
 const reasonLabel = (code: string) => code.toLowerCase().replaceAll('_', ' ').replace(/^./, c => c.toUpperCase())
   .replace(/\b(id|ieee)\b/gi, value => value.toUpperCase())
-const scopes = [
-  ['all', 'Complete validated dataset'], ['VERIFIED', 'Verified members only'],
-  ['NOT_VERIFIED', 'Not verified members only'], ['MANUAL_REVIEW', 'Manual review pending'],
-  ['filtered', 'Currently filtered results'],
-] as const
+const manualLabels = { CONFIRMED: 'Manual confirmation', REJECTED: 'Manually rejected', MANUAL_REVIEW: 'Returned to review' }
+const pending = (item: ResultRow) => item.final.status === 'MANUAL_REVIEW' && item.final.manual?.status !== 'REJECTED'
 
 function Filter({ label, all, value, options, change }: {
   label: string; all: string; value: string; options: [string, string][]; change: (value: string) => void
@@ -40,46 +36,54 @@ function Filter({ label, all, value, options, change }: {
 
 export function Results({ data, members, results, decisions, validatedAt, inspect, applyBulk, stale }: {
   data: Registrations; members: Member[]; results: Result[]; decisions: ReadonlyMap<number, Decision>
-  validatedAt: string; inspect: (index: number) => void; applyBulk: (indexes: number[], decision: Decision) => void; stale: boolean
+  validatedAt: string; inspect: (index: number) => void; applyBulk: (indexes: number[], status: Decision['status'], notes: string) => void; stale: boolean
 }) {
   const [filter, setFilter] = useState(emptyFilters)
   const [page, setPage] = useState(0)
   const [sort, setSort] = useState<{ column: number; direction: number }>()
   const [exportOpen, setExportOpen] = useState(false)
-  const [scope, setScope] = useState<(typeof scopes)[number][0]>('all')
+  const [scope, setScope] = useState<Status>('CONFIRMED')
   const [safe, setSafe] = useState(true)
   const [selection, setSelection] = useState<Set<number>>(() => new Set())
   const [bulkOpen, setBulkOpen] = useState(false)
   const indexes = useMemo(() => data.rows.map((_, index) => index), [data])
   const base = useMemo(() => data.rows.map((row, index) => ({
-    row, index, auto: results[index], search: fold([row.name, row.ticket, row.memberId, row.email, row.college].join(' ')),
+    row, index, auto: results[index],
   })), [data, results])
   const model = useMemo(() => base.map(item => {
     const final = outcome(item.auto, decisions.get(item.index))
     const matched = final.match === undefined ? '' : members[final.match.member].id
-    const issue = final.manual ? undefined : final.reasons.find(reason => reason.kind === 'issue')
+    const issue = final.manual ? undefined : final.reasons.find(reason =>
+      reason.kind === 'issue' || reason.kind === 'eligibility' || reason.kind === 'no-record')
     const values = [item.row.ticket, item.row.name, item.row.college, item.row.type, item.row.memberId,
-      matched, labels[final.status], (issue ?? final.reasons[0])?.text ?? '', final.category ? categoryLabels[final.category] : '']
-    return { ...item, final, values, searchable: item.search + ' ' + fold(matched) }
+      matched, labels[final.status], (issue ?? final.reasons[0])?.text ?? '', final.category ? categoryLabels[final.category] : '', final.manual ? manualLabels[final.manual.status] : '']
+    return { ...item, final, values, duplicate: item.auto.duplicate, searchable: resultSearch(item.row, matched) }
   }), [base, decisions, members])
   const metrics = useMemo(() => {
-    const summary: Record<Status, number> = { VERIFIED: 0, NOT_VERIFIED: 0, MANUAL_REVIEW: 0, NOT_APPLICABLE: 0 }
+    const summary = statusCounts(model)
+    const categories = new Map<ConfirmationCategory, number>()
+    const eligibility = new Map<string, number>()
     const colleges = new Map<string, Record<Status, number>>()
     const blockers = new Map<string, number>()
     let duplicate = 0
     for (const item of model) {
-      summary[item.final.status]++
+      if (item.final.category) categories.set(item.final.category, (categories.get(item.final.category) ?? 0) + 1)
+      if (item.final.status === 'NOT_ELIGIBLE') {
+        for (const code of new Set(item.final.reasons.filter(reason => reason.kind === 'eligibility').map(reason => reason.code))) {
+          eligibility.set(code, (eligibility.get(code) ?? 0) + 1)
+        }
+      }
       if (item.final.status === 'MANUAL_REVIEW') {
         const codes = new Set(item.final.reasons.filter(reason => reason.kind === 'issue').map(reason => reason.code))
         for (const code of codes) blockers.set(code, (blockers.get(code) ?? 0) + 1)
       }
       if (item.auto.duplicate) duplicate++
       const key = item.row.college
-      const group = colleges.get(key) ?? { VERIFIED: 0, NOT_VERIFIED: 0, MANUAL_REVIEW: 0, NOT_APPLICABLE: 0 }
+      const group = colleges.get(key) ?? statusCounts()
       group[item.final.status]++
       colleges.set(key, group)
     }
-    return { summary, colleges, duplicate, blockers: [...blockers].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])) }
+    return { summary, colleges, duplicate, categories, eligibility, blockers: [...blockers].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])) }
   }, [model])
   const options = useMemo(() => ({
     college: [...metrics.colleges.keys()].sort().map(v => [v || '__missing', v || 'No college recorded'] as [string, string]),
@@ -88,21 +92,11 @@ export function Results({ data, members, results, decisions, validatedAt, inspec
       .map(code => [code, reasonLabel(code)] as [string, string]),
   }), [base, model, metrics])
 
-  const filtered = useMemo(() => {
-    const search = fold(filter.search)
-    const matching = model.filter(({ row, final, searchable }) =>
-      (!search || searchable.includes(search)) && (!filter.status || final.status === filter.status) &&
-      (!filter.college || (row.college || '__missing') === filter.college) &&
-      (!filter.ticket || (row.type || '__missing') === filter.ticket) &&
-      (!filter.category || final.category === filter.category) &&
-      (!filter.reason || final.reasons.some(reason => reason.code === filter.reason)))
-    if (sort) matching.sort((a, b) => sort.direction * a.values[sort.column].localeCompare(b.values[sort.column], 'en-IN', { numeric: true }) || a.index - b.index)
-    return matching
-  }, [filter, model, sort])
+  const filtered = useMemo(() => filterResults(model, filter, sort), [filter, model, sort])
   const currentPage = Math.min(page, Math.max(0, Math.ceil(filtered.length / pageSize) - 1))
   const visible = filtered.slice(currentPage * pageSize, (currentPage + 1) * pageSize)
-  const selected = [...selection].filter(index => model[index]?.final.status === 'MANUAL_REVIEW')
-  const selectable = visible.filter(item => item.final.status === 'MANUAL_REVIEW').map(item => item.index)
+  const selected = [...selection].filter(index => pending(model[index]))
+  const selectable = visible.filter(pending).map(item => item.index)
   const pageSelected = selectable.length > 0 && selectable.every(index => selection.has(index))
   const toggle = (items: number[], checked: boolean) => setSelection(previous => {
     const next = new Set(previous)
@@ -114,43 +108,74 @@ export function Results({ data, members, results, decisions, validatedAt, inspec
       aria-label={`Select ${model[index].row.name || 'registration'} · row ${count(index + 1)}`}
       onChange={event => toggle([index], event.target.checked)} />
   </label>
-  const update = (key: keyof typeof filter, value: string) => { setFilter(state => ({ ...state, [key]: value })); setPage(0) }
-  const exportRows = scope === 'all' ? indexes : scope === 'filtered' ? filtered.map(item => item.index)
-    : model.filter(item => item.final.status === scope).map(item => item.index)
-  const filenames = {
-    all: `yess-membership-validation-${localDate()}.csv`, VERIFIED: 'yess-verified-members.csv',
-    NOT_VERIFIED: 'yess-not-verified-members.csv', MANUAL_REVIEW: 'yess-manual-review.csv', filtered: 'yess-filtered-results.csv',
-  }
-  const statRows: [string, number][] = [
-    ['Total registrations', data.rows.length], ['IEEE member tickets', data.rows.length - metrics.summary.NOT_APPLICABLE],
-    ['Verified', metrics.summary.VERIFIED], ['Not verified', metrics.summary.NOT_VERIFIED],
-    ['Manual review', metrics.summary.MANUAL_REVIEW], ['Non-member tickets', metrics.summary.NOT_APPLICABLE],
-    ['Duplicate membership claims', metrics.duplicate],
+  const update = (key: Exclude<keyof typeof filter, 'pending'>, value: string) => { setFilter(state => ({ ...state, ...(key === 'status' || key === 'manual' ? { pending: false } : {}), [key]: value })); setPage(0) }
+  const filteredIndexes = filtered.map(item => item.index)
+  const statusIndexes = model.filter(item => item.final.status === scope).map(item => item.index)
+  const saveCsv = (rows: number[], filename: string) =>
+    download(exportCsv(data, members, results, decisions, rows, validatedAt, safe), filename)
+  const focus = (values: Partial<typeof filter>) => { setFilter({ ...emptyFilters, ...values }); setPage(0) }
+  const pendingCount = model.filter(pending).length
+  const statRows: [string, number, Partial<typeof filter>][] = [
+    ['Total registrations', data.rows.length, {}],
+    ['IEEE member tickets', data.rows.length - metrics.summary.NOT_APPLICABLE, { ticketScope: 'member' }],
+    ...statuses.map(status => [labels[status], metrics.summary[status], { status }] as [string, number, { status: Status }]),
   ]
 
   return <div className="stack results">
-    <dl className="stats">{statRows.map(([label, total]) => <div key={label}><dt>{label}</dt><dd className="num">{count(total)}</dd></div>)}</dl>
+    <div className="stats" role="group" aria-label="Validation summary">{statRows.map(([label, total, values]) =>
+      <button className="stat-button" key={label} onClick={() => focus(values)}>
+        <span>{label}</span><strong className="num">{count(total)}</strong>
+      </button>)}</div>
     {stale && <p className="notice">These results use the settings from the last run.</p>}
     <section className="card">
-      <header className="card__head"><h2>Validation results</h2><button onClick={() => setExportOpen(true)}><Download size={16} /> Export CSV</button></header>
+      <header className="card__head"><h2>Validation results</h2><div className="actions">
+        <button onClick={() => saveCsv(indexes, `yess-membership-validation-all-${localDate()}.csv`)}><Download size={16} /> Export all registrations ({count(indexes.length)})</button>
+        <button onClick={() => saveCsv(filteredIndexes, 'yess-filtered-results.csv')} disabled={!filteredIndexes.length}><Download size={16} /> Export filtered results ({count(filteredIndexes.length)})</button>
+        <button onClick={() => setExportOpen(true)}>Export by status</button>
+      </div></header>
+      <label className="check export-option"><input type="checkbox" checked={safe} onChange={e => setSafe(e.target.checked)} /> Excel-safe CSV</label>
+      <p className="muted export-option">Excel-safe CSV prefixes formula-like cells with an apostrophe. Standard CSV preserves original values.</p>
       {!!metrics.blockers.length && <section className="review-breakdown" aria-label="Manual review breakdown">
-        <h3>Manual review reasons</h3>
+        <h3>Manual review blockers</h3>
         <div className="actions">{metrics.blockers.map(([code, total]) =>
-          <button key={code} aria-pressed={filter.status === 'MANUAL_REVIEW' && filter.reason === code} onClick={() => {
-            setFilter({ ...emptyFilters, status: 'MANUAL_REVIEW', reason: code })
-            setPage(0)
-          }}>{reasonLabel(code)} <span className="num">{count(total)}</span></button>)}
+          <button key={code} aria-pressed={filter.status === 'MANUAL_REVIEW' && filter.blocker === code} onClick={() => focus({ status: 'MANUAL_REVIEW', blocker: code })}>{reasonLabel(code)} <span className="num">{count(total)}</span></button>)}
         </div>
       </section>}
+      {(metrics.categories.size > 0 || metrics.summary.NO_RECORD_FOUND > 0 || metrics.eligibility.size > 0) &&
+        <section className="review-breakdown" aria-label="Outcome breakdown">
+          <h3>Outcome breakdown</h3>
+          <div className="actions">
+            {[...metrics.categories].map(([category, total]) => <button key={category} onClick={() => focus({ category })}>
+              {categoryLabels[category]} <span className="num">{count(total)}</span>
+            </button>)}
+            {metrics.summary.NO_RECORD_FOUND > 0 && <button onClick={() => focus({ status: 'NO_RECORD_FOUND' })}>
+              No record found <span className="num">{count(metrics.summary.NO_RECORD_FOUND)}</span>
+            </button>}
+            {[...metrics.eligibility].map(([code, total]) => <button key={code} onClick={() => focus({ status: 'NOT_ELIGIBLE', reason: code })}>
+              {reasonLabel(code)} <span className="num">{count(total)}</span>
+            </button>)}
+          </div>
+        </section>}
       <div className="toolbar">
+        <button aria-pressed={filter.pending} onClick={() => {
+          setFilter(current => ({ ...current, status: '', manual: '', pending: !current.pending }))
+          setPage(0)
+        }}>Pending reviews ({count(pendingCount)})</button>
         <label className="search"><Search size={16} /><input type="search" aria-label="Search registrations" placeholder="Search registrations" value={filter.search} onChange={e => update('search', e.target.value)} /></label>
         <Filter label="Validation status" all="All statuses" value={filter.status} change={v => update('status', v)} options={statuses.map(status => [status, labels[status]])} />
         <Filter label="College" all="All colleges" value={filter.college} change={v => update('college', v)} options={options.college} />
         <Filter label="Ticket type" all="All ticket types" value={filter.ticket} change={v => update('ticket', v)} options={options.ticket} />
-        <Filter label="Verification category" all="All categories" value={filter.category} change={v => update('category', v)}
+        <Filter label="Confirmation category" all="All categories" value={filter.category} change={v => update('category', v)}
           options={Object.entries(categoryLabels)} />
         <Filter label="Reason code" all="All reasons" value={filter.reason} change={v => update('reason', v)} options={options.reason} />
-        <button className="quiet" onClick={() => { setFilter(emptyFilters); setPage(0) }}>Clear filters</button>
+        <Filter label="Review blocker" all="All blockers" value={filter.blocker} change={v => update('blocker', v)}
+          options={metrics.blockers.map(([code]) => [code, reasonLabel(code)])} />
+        <Filter label="Duplicate claims" all="Duplicate claims" value={filter.duplicate} change={v => update('duplicate', v)} options={[['yes', 'Duplicates only'], ['no', 'Exclude duplicates']]} />
+        <Filter label="Resolved ID errors" all="Resolved ID errors" value={filter.resolved} change={v => update('resolved', v)} options={[['yes', 'Resolved ID typos only'], ['no', 'Exclude resolved ID typos']]} />
+        <Filter label="Manual decisions" all="All decision methods" value={filter.manual} change={v => update('manual', v)}
+          options={[[ 'AUTOMATIC', 'Automatic only' ], ...Object.entries(manualLabels)]} />
+        {filter.ticketScope && <button aria-label="Remove IEEE member tickets filter" onClick={() => update('ticketScope', '')}>IEEE member tickets ×</button>}
+        <button className="quiet" onClick={() => focus({})}>Clear filters</button>
       </div>
       <div className="toolbar mobile-list">
         <label className="inline-field">Sort by <select value={sort?.column ?? ''} onChange={e => {
@@ -178,7 +203,7 @@ export function Results({ data, members, results, decisions, validatedAt, inspec
             }}>{name}{sort?.column === i && (sort.direction === 1 ? <ArrowUp size={12} /> : <ArrowDown size={12} />)}</button>
           </th>)}<th scope="col">Action</th></tr></thead>
           <tbody>{visible.map(item => <tr key={item.index} onClick={() => inspect(item.index)}>
-            {metrics.summary.MANUAL_REVIEW > 0 && <td>{item.final.status === 'MANUAL_REVIEW' && checkbox(item.index)}</td>}
+            {metrics.summary.MANUAL_REVIEW > 0 && <td>{pending(item) && checkbox(item.index)}</td>}
             {item.values.map((value, i) => <td key={columns[i]} className={[0, 4, 5].includes(i) ? 'mono' : undefined}>
               {i === 6 ? <StatusChip status={item.final.status} /> : value || '—'}
             </td>)}
@@ -186,7 +211,7 @@ export function Results({ data, members, results, decisions, validatedAt, inspec
           </tr>)}</tbody>
         </table></div>
         <div className="mobile-list">{visible.map(item => <div className="list-row stack" key={item.index}>
-          <div className="spread"><div className="actions">{item.final.status === 'MANUAL_REVIEW' && checkbox(item.index)}
+          <div className="spread"><div className="actions">{pending(item) && checkbox(item.index)}
             <h3>{item.row.name || 'Unnamed registration'}</h3></div><StatusChip status={item.final.status} /></div>
           <dl className="details-grid">{item.values.map((value, i) => i === 1 || i === 6 ? null : <div key={columns[i]}>
             <dt>{columns[i]}</dt><dd className={[0, 4, 5].includes(i) ? 'mono' : ''}>{value || '—'}</dd>
@@ -206,21 +231,19 @@ export function Results({ data, members, results, decisions, validatedAt, inspec
           {statuses.map(status => <span className="muted" key={status}>{labels[status]} <span className="num">{count(totals[status])}</span></span>)}
         </div></div>)}</div>
     </details>
-    {bulkOpen && selected.length > 0 && <BulkReview records={selected.map(index => results[index])} close={() => setBulkOpen(false)} apply={decision => {
-      applyBulk(selected, decision)
+    {bulkOpen && selected.length > 0 && <BulkReview records={selected.map(index => ({ ...results[index], matched: model[index].final.match }))} close={() => setBulkOpen(false)} apply={(status, notes) => {
+      applyBulk(selected, status, notes)
       setBulkOpen(false)
       setSelection(new Set())
     }} />}
-    {exportOpen && <Dialog title="Export CSV" close={() => setExportOpen(false)}>
-      <label className="field">Rows to export<select value={scope} onChange={e => setScope(e.target.value as typeof scope)}>
-        {scopes.map(([value, name]) => <option key={value} value={value}>{name}</option>)}
+    {exportOpen && <Dialog title="Export by status" close={() => setExportOpen(false)}>
+      <label className="field">Validation status<select value={scope} onChange={e => setScope(e.target.value as Status)}>
+        {statuses.map(status => <option key={status} value={status}>{labels[status]}</option>)}
       </select></label>
-      <label className="check"><input type="checkbox" checked={safe} onChange={e => setSafe(e.target.checked)} /> Excel-safe export</label>
-      <p className="muted">Excel-safe mode prefixes formula-like cells with an apostrophe. Standard export preserves original values exactly. To keep leading zeros in Excel, import ID and phone columns as text.</p>
-      <div className="actions"><button className="ink-pill" onClick={() => {
-        download(exportCsv(data, members, results, decisions, exportRows, validatedAt, safe), filenames[scope])
-        setExportOpen(false)
-      }}><Download size={16} /> Download CSV <span className="num">({count(exportRows.length)})</span></button></div>
+      <button className="ink-pill" disabled={!statusIndexes.length} onClick={() =>
+        saveCsv(statusIndexes, `yess-${scope.toLowerCase().replaceAll('_', '-')}.csv`)}>
+        <Download size={16} /> Download CSV ({count(statusIndexes.length)})
+      </button>
     </Dialog>}
   </div>
 }

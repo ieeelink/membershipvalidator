@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { ArrowRight, ChevronDown } from 'lucide-react'
+import { membershipIdDistance } from './lib/matching'
 import { count, dateTime } from './lib/format'
 import { makeDecision, outcome } from './lib/validate'
 import type { Candidate, Decision, Member, Registrations, Result } from './lib/types'
@@ -14,13 +15,20 @@ export function Review({ index, registrations, members, auto, decision, history,
   const [picked, setPicked] = useState<number | undefined>()
   const [notes, setNotes] = useState('')
   const [error, setError] = useState('')
-  const [action, setAction] = useState<'VERIFIED' | 'NOT_VERIFIED'>('VERIFIED')
+  const [action, setAction] = useState<'CONFIRMED' | 'REJECTED'>('CONFIRMED')
   const chosen = auto.candidates.find(c => c.member === picked)
-  const candidate = chosen ?? final.match ?? auto.candidates[0]
+  const pending = final.status === 'MANUAL_REVIEW'
+  const candidate = chosen ?? (pending ? auto.suggested ?? final.match : final.match ?? auto.suggested)
+  const established = final.match && members[final.match.member]
   const member = candidate && members[candidate.member]
+  const idDistance = member && membershipIdDistance(row.memberId, member.id)
+  const comparisonLabel = chosen ? 'Selected candidate (unverified)'
+    : pending || !final.match ? candidate?.credible ? 'Suggested member (unverified)' : 'Weak search suggestion (unverified)'
+      : 'Established master identity'
   const fields: [string, string | undefined, string | undefined, string | undefined][] = [
     ['Full name', row.name, member?.name, candidate ? `${candidate.name.match} · ${count(candidate.name.score)}/100` : undefined],
-    ['Membership ID', row.memberId, member?.id, candidate?.id],
+    ['Membership ID', row.memberId, member?.id, candidate && (idDistance === undefined
+      ? `${candidate.id} · Edit distance unavailable` : `${candidate.id} · Edit distance ${count(idDistance)}`)],
     ['Email', row.email, member?.email, candidate?.email],
     ['College', row.college, member?.college, candidate?.college],
     ['Phone', row.phone, member?.phone, candidate?.phone],
@@ -37,11 +45,12 @@ export function Review({ index, registrations, members, auto, decision, history,
   }
   return <Dialog title={row.name || 'Registration details'} close={close} wide>
     <div className="spread"><span className="mono">{row.ticket || 'No ticket ID'}</span><StatusChip status={final.status} /></div>
-    {final.category && <p>Verification category · {categoryLabels[final.category]}</p>}
-    <p className="muted">Automatic result · {labels[auto.status]}{final.manual && ' · Manual decision applied'}</p>
+    {final.category && <p>Confirmation category · {categoryLabels[final.category]}</p>}
+    <p className="muted">Automatic result · {labels[auto.status]}{final.manual ? final.manual.status === 'REJECTED' ? ' · Manually rejected' : ' · Manual decision applied' : ''}</p>
     {auto.status !== 'NOT_APPLICABLE' && <>
+      {pending && established && <p>Established identity · {established.name} · <span className="mono">{established.id || 'No master ID'}</span>. Membership confirmation is pending.</p>}
       <div className="comparison">
-        <div className="comparison__header"><span>Field</span><span>Registration</span><span>{chosen ? 'Selected candidate' : final.match ? 'Matched master record' : 'Unconfirmed candidate'}</span></div>
+        <div className="comparison__header"><span>Field</span><span>Registration</span><span>{candidate ? comparisonLabel : 'No suggested member'}</span></div>
         {fields.map(([label, entered, stored, comparison]) => <div className="comparison__row" key={label}>
           <div className="muted">{label}</div><div>{entered || '—'}</div><div>{stored || '—'}{comparison && <small>{comparison}</small>}</div>
         </div>)}
@@ -52,29 +61,34 @@ export function Review({ index, registrations, members, auto, decision, history,
       </dl>
       {candidate && <p className="muted">Name similarity is a heuristic score, not a probability.</p>}
     </>}
-    <section>
-      <h3>Validation reasons</h3>
-      <ul className="reason-list">{final.reasons.filter(r => r.kind !== 'warning').map(r => <li key={r.code}>{r.text} <code>{r.code}</code></li>)}</ul>
-    </section>
+    {([
+      ['evidence', 'Confirmation evidence'], ['issue', 'Review blockers'],
+      ['eligibility', 'Eligibility failures'], ['no-record', 'No-record explanation'],
+    ] as const).map(([kind, title]) => {
+      const items = final.reasons.filter(reason => reason.kind === kind)
+      return items.length ? <section key={kind}>
+        <h3>{title}</h3><ul className="reason-list">{items.map(r => <li key={r.code}>{r.text} <code>{r.code}</code></li>)}</ul>
+      </section> : null
+    })}
     {final.reasons.some(r => r.kind === 'warning') && <section>
       <h3>Warnings</h3><ul className="reason-list">{final.reasons.filter(r => r.kind === 'warning').map(r =>
         <li key={r.code}>{r.text} <code>{r.code}</code></li>)}</ul>
     </section>}
-    {!!auto.candidates.length && <section>
-      <h3>Master candidates <span className="muted num">({count(auto.candidateCount)})</span></h3>
-      {auto.candidateCount > auto.candidates.length && <p className="muted">Showing the {count(auto.candidates.length)} highest-ranked candidates.</p>}
-      <fieldset className="candidates">
+    {auto.status !== 'NOT_APPLICABLE' && <section>
+      <h3>Candidate search</h3>
+      <p className="muted num">{count(auto.candidateCount)} discovered · {count(auto.credibleCount)} credible · {count(auto.competingCount)} competing identities</p>
+      {auto.candidates.length > 0 && <fieldset className="candidates">
         <legend className="sr-only">Select master record for a manual decision</legend>
         <label className="check"><input type="radio" name="candidate" checked={picked === undefined} onChange={() => setPicked(undefined)} />{final.match ? 'Keep current match' : 'No confirmed master record'}</label>
         {auto.candidates.map(item => {
           const record = members[item.member]
           return <label className="check list-row" key={item.member}><input type="radio" name="candidate" checked={picked === item.member} onChange={() => setPicked(item.member)} />
             <span>{record.name || 'Unnamed member'} · <span className="mono">{record.id || 'No ID'}</span>
-              <small>{[record.college, `Name ${count(item.name.score)}/100`, `ID ${item.id.toLowerCase()}`, `Email ${item.email.toLowerCase()}`, item.eligibility].filter(Boolean).join(' · ')}</small>
+              <small>{[record.college, `Name ${count(item.name.score)}/100`, `ID ${item.id.toLowerCase()}`, `Email ${item.email.toLowerCase()}`, `Phone ${item.phone.toLowerCase()}`, item.eligibility, item.credible ? 'Plausible candidate' : 'Weak suggestion'].filter(Boolean).join(' · ')}</small>
             </span>
           </label>
         })}
-      </fieldset>
+      </fieldset>}
     </section>}
     {!!auto.related.length && <section>
       <h3>Related registrations</h3>
@@ -88,19 +102,19 @@ export function Review({ index, registrations, members, auto, decision, history,
       </div>)}</dl>
     </details>
     {!!history.length && <details className="advanced" open><summary>Review history <ChevronDown size={16} /></summary>
-      <ul className="reason-list">{history.map((event, i) => <li key={i}>{event.undone ? 'Decision undone' : labels[event.status]} · {dateTime(event.at)}{event.notes && ` · ${event.notes}`}
+      <ul className="reason-list">{history.map((event, i) => <li key={i}>{event.undone ? 'Decision undone' : event.status === 'REJECTED' ? 'Manually rejected' : labels[event.status]} · {dateTime(event.at)}{event.notes && ` · ${event.notes}`}
         {!event.undone && event.match && ` · ${members[event.match.member].id || members[event.match.member].name}`}
       </li>)}</ul>
     </details>}
     {auto.status !== 'NOT_APPLICABLE' && <section className="review-actions stack">
       <h3>Manual decision</h3>
       <label className="field">Decision<select value={action} onChange={e => setAction(e.target.value as typeof action)}>
-        <option value="VERIFIED">Approve membership</option><option value="NOT_VERIFIED">Reject membership</option>
+        <option value="CONFIRMED">Approve membership</option><option value="REJECTED">Reject membership</option>
       </select></label>
       <label className="field">Review reason<textarea value={notes} onChange={e => { setNotes(e.target.value); setError('') }} rows={2} placeholder="Required for approval or rejection" /></label>
       {error && <p className="error" role="alert">{error}</p>}
       <div className="actions">
-        <button className="ink-pill" onClick={() => submit(action)}>{action === 'VERIFIED' ? 'Approve membership' : 'Reject membership'}</button>
+        <button className="ink-pill" onClick={() => submit(action)}>{action === 'CONFIRMED' ? 'Approve membership' : 'Reject membership'}</button>
         {final.status !== 'MANUAL_REVIEW' && <button onClick={() => submit('MANUAL_REVIEW')}>Return to manual review</button>}
         {decision && <button onClick={undo}>Undo manual decision</button>}
         {next && <button onClick={next}>Next pending review <ArrowRight size={16} /></button>}

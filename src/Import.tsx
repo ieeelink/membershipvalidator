@@ -3,6 +3,7 @@ import { AlertCircle, ChevronDown, FileSpreadsheet, FileText, Play, Upload } fro
 import { count } from './lib/format'
 import { unique, words } from './lib/normalize'
 import { collegeMatcher } from './lib/similarity'
+import type { MasterImport } from './lib/parse'
 import type { Config, Coverage, Member, Registrations } from './lib/types'
 
 function DropFile({ title, extension, name, size, error, disabled, select }: {
@@ -91,10 +92,10 @@ function Aliases({ registrations, members, aliases, change }: {
   </div>
 }
 
-export function Import({ registrations, members, registrationName, masterName, sheets, sheet, errors, busy, progress, config,
+export function Import({ registrations, members, registrationName, masterName, schoolImport, sheets, sheet, errors, busy, progress, config,
   changeConfig, loadFile, selectSheet, run, stale }: {
   registrations?: Registrations; members: Member[]; registrationName?: string; masterName?: string
-  sheets: string[]; sheet: string; errors: { csv?: string; workbook?: string; run?: string }
+  schoolImport?: Omit<MasterImport, 'members'>; sheets: string[]; sheet: string; errors: { csv?: string; workbook?: string; run?: string }
   busy: boolean; progress?: number; config: Config; changeConfig: (config: Config) => void
   loadFile: (kind: 'csv' | 'workbook', file: File) => void; selectSheet: (sheet: string) => void; run: () => void; stale: boolean
 }) {
@@ -119,6 +120,9 @@ export function Import({ registrations, members, registrationName, masterName, s
             {sheets.map(name => <option key={name}>{name}</option>)}
           </select></label>}
           {sheets.length === 1 && <p className="muted">Worksheet · {sheet}</p>}
+          {schoolImport && <p className="muted">{schoolImport.schoolColumnFound
+            ? `School Name mapped · ${count(schoolImport.usableSchoolCount)} of ${count(members.length)} rows have usable school data`
+            : 'School Name column missing in this worksheet'}</p>}
         </div>
       </div>
     </section>

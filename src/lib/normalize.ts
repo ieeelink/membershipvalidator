@@ -6,10 +6,11 @@ export const present = (value: string) => {
   return /^(?:[+–—-]+|n\s*\/\s*a|na|null|none|not applicable)$/i.test(text) ? '' : text
 }
 export const words = (value: string) => present(value).toLowerCase().normalize('NFD')
-  .replace(/\p{M}/gu, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
+  .replace(/(\p{Script=Latin})\p{M}+/gu, '$1').normalize('NFC')
+  .replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ').trim()
 export const emailKey = (value: string) => {
-  const text = present(value).toLowerCase()
-  return /^[^\s@]+@[^\s@]+$/.test(text) ? text : ''
+  const text = clean(value).normalize('NFC').toLowerCase()
+  return /^[^\s@]+@[^\s@.]+(?:\.[^\s@.]+)+$/.test(text) ? text : ''
 }
 
 export function membershipId(value: string) {

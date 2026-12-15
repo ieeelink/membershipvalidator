@@ -11,7 +11,13 @@ export function add<K, V>(map: Map<K, V[]>, key: K, value: V) {
 function keys(name: string) {
   const normalized = words(name)
   const compact = normalized.replaceAll(' ', '')
-  return new Set([nameKey(name), compact, ...normalized.split(' ').filter(token => token.length >= 4 && token.length <= 32).flatMap(deletions)])
+  return new Set([nameKey(name), compact, ...normalized.split(' ').filter(token => token.length >= 3 && token.length <= 32).flatMap(deletions)])
+}
+
+export function membershipIdDistance(entered: string, suggested: string) {
+  const left = membershipId(entered)
+  const right = membershipId(suggested)
+  return left && right ? editDistance(left, right) : undefined
 }
 
 export function identityEvidence({ name, email, phone, college }: Pick<Candidate, 'name' | 'email' | 'phone' | 'college'>) {
@@ -19,7 +25,7 @@ export function identityEvidence({ name, email, phone, college }: Pick<Candidate
   if (!name.strong) return undefined
   if (email === 'Exact') return 'email'
   if (phone === 'Exact') return 'phone'
-  if (name.variation !== 'initials' && (college === 'Exact' || college === 'Fuzzy')) return 'college'
+  if (college === 'Exact' || college === 'Fuzzy') return 'college'
 }
 
 export function makeMatcher(members: Member[], regs: Registration[], config: Config) {
@@ -39,8 +45,13 @@ export function makeMatcher(members: Member[], regs: Registration[], config: Con
     return parts.length === 2 && parts[0].length >= 5 && parts[0].length <= 48
       ? deletions(parts[0]).map(key => key + '@' + parts[1]) : []
   }
+  const seen = new Set<string>()
   members.forEach((member, index) => {
     const { id, email, phone } = normalized[index]
+    const signature = JSON.stringify([id, email, phone, words(member.college), member.names.map(nameKey).toSorted(),
+      fold(member.status), present(member.year), fold(member.grade)])
+    if (seen.has(signature)) return
+    seen.add(signature)
     if (id) add(ids, id, index)
     if (phone) add(phones, phone, index)
     if (email) {
@@ -66,7 +77,7 @@ export function makeMatcher(members: Member[], regs: Registration[], config: Con
     const nameOwners = fullName ? exactNames.get(fullName) ?? [] : []
     const possible = new Set([...exact, ...emailOwners, ...phoneOwners, ...nameOwners.slice(0, 8)])
     const typo = new Set<number>()
-    if (/^\d{4,24}$/.test(id)) {
+    if (/^\d{1,25}$/.test(id)) {
       const variants = new Set(deletions(id))
       for (let i = 0; i <= id.length; i++) {
         for (let digit = 0; digit <= 9; digit++) variants.add(id.slice(0, i) + digit + id.slice(i + 1))
@@ -97,6 +108,20 @@ export function makeMatcher(members: Member[], regs: Registration[], config: Con
         for (const index of schoolGroup) if (lookup.has(index)) possible.add(index)
       }
     }
+    // Two common name components can still be distinctive together.
+    const common = [...new Set(words(reg.name).split(' '))].filter(token => token.length >= 3)
+      .map(token => names.get(token) ?? []).filter(group => group.length > 160)
+    for (let i = 0; i < common.length; i++) {
+      for (let j = i + 1; j < common.length; j++) {
+        const [smaller, larger] = common[i].length < common[j].length ? [common[i], common[j]] : [common[j], common[i]]
+        let lookup = largeGroups.get(larger)
+        if (!lookup) {
+          lookup = new Set(larger)
+          largeGroups.set(larger, lookup)
+        }
+        for (const index of smaller) if (lookup.has(index)) possible.add(index)
+      }
+    }
     for (const key of [nameKey(reg.name), words(reg.name).replaceAll(' ', '')]) {
       if (!key) continue
       // An exact name remains discoverable when a common token exceeds the lookup limit.
@@ -114,24 +139,33 @@ export function makeMatcher(members: Member[], regs: Registration[], config: Con
       const college = schools.compare(reg.college, member.college)
       const phone = equality(phoneNumber, stored.phone)
       const similarEmail = Boolean(email && stored.email && email.split('@')[0].length >= 5 && editDistance(email, stored.email) <= 1)
-      if (idMatch !== 'Exact' && idMatch !== 'Fuzzy' && emailMatch !== 'Exact' && !name.strong && !similarEmail &&
-        !(name.score >= 82 && (college === 'Exact' || college === 'Fuzzy' || phone === 'Exact'))) continue
+      const contact = emailMatch === 'Exact' || phone === 'Exact'
+      const collegeMatch = college === 'Exact' || college === 'Fuzzy'
+      // A compatible initial and one given name can corroborate an ID, but are weak alone.
+      const strongNameAlone = name.strong && name.match !== 'Exact' &&
+        (name.variation !== 'initials' || (name.fullComponents ?? 0) >= 2)
+      const credible = idMatch === 'Exact' || contact || !!name.exactFull || strongNameAlone ||
+        (name.strong && (collegeMatch || idMatch === 'Fuzzy')) ||
+        (name.sharedComponent === true && name.match !== 'Different' && collegeMatch) ||
+        (name.match === 'Exact' && name.convincing && nameOwners.length === 1)
+      if (!credible && idMatch !== 'Fuzzy' && !name.strong && !similarEmail && !(name.score >= 82 && collegeMatch)) continue
       const status = fold(present(member.status))
       const renewYear = present(member.year)
       const year = /^\d{4}$/.test(renewYear) ? Number(renewYear) : 0
-      const eligibility = active.has(status) && year ? year >= config.year ? 'Eligible' : 'Ineligible'
-        : ineligible.has(status) && !active.has(status) ? 'Ineligible' : 'Unknown'
-      const contact = emailMatch === 'Exact' || phone === 'Exact'
+      const eligibilityFailure: Candidate['eligibilityFailure'] = ineligible.has(status) ? 'MEMBERSHIP_INACTIVE'
+        : status === 'active' && active.size > 0 && !active.has(status) ? 'MEMBERSHIP_STATUS_INELIGIBLE'
+        : active.has(status) && year > 0 && year < config.year ? 'RENEW_YEAR_BELOW_MINIMUM' : undefined
+      const eligibility = eligibilityFailure ? 'Ineligible' : active.has(status) && year ? 'Eligible' : 'Unknown'
       const evidence = identityEvidence({ name, email: emailMatch, phone, college })
       const confidence = evidence && (idMatch === 'Exact' || contact) ? 'HIGH'
         : name.strong || contact || (idMatch === 'Exact' && name.match !== 'Different') ? 'MEDIUM' : 'LOW'
-      candidates.push({ member: index, id: idMatch, name, email: emailMatch, college, phone, eligibility, confidence })
+      candidates.push({ member: index, id: idMatch, name, email: emailMatch, college, phone, credible, eligibility, eligibilityFailure, confidence })
     }
-    const rank = (c: Candidate) => Number(c.id === 'Exact') * 1000 + Number(c.email === 'Exact') * 180 +
+    const rank = (c: Candidate) => Number(c.credible) * 2000 + Number(c.id === 'Exact') * 1000 + Number(c.email === 'Exact') * 180 +
       Number(c.phone === 'Exact') * 160 + Number(c.name.strong) * 110 + c.name.score +
       Number(c.id === 'Fuzzy') * 45 + Number(c.college === 'Exact' || c.college === 'Fuzzy') * 12
     candidates.sort((a, b) => rank(b) - rank(a) || a.member - b.member)
-    return { candidates, exact, emailOwners, phoneOwners, nameOwners }
+    return { candidates, discoveredCount: possible.size, exact, emailOwners, phoneOwners, nameOwners }
   }
 
   return { find, ids, normalized }

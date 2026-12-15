@@ -1,4 +1,5 @@
 import Papa from 'papaparse'
+import { membershipIdDistance } from './matching'
 import { outcome } from './validate'
 import type { Decision, Member, Registrations, Result } from './types'
 
@@ -6,7 +7,11 @@ export const exportHeaders = [
   'Membership Validation', 'Automatic Validation', 'Validation Method', 'Validation Reason', 'Reason Codes',
   'Identity Confidence', 'Matched Member ID', 'Matched Member Name', 'Matched School Name', 'IEEE Status',
   'IEEE Renew Year', 'IEEE Grade', 'ID Match', 'Name Similarity', 'Email Match', 'College Match',
-  'Duplicate Membership', 'Candidate Count', 'Review Notes', 'Reviewed At', 'Validated At', 'Verification Category',
+  'Duplicate Membership', 'Candidate Count', 'Review Notes', 'Reviewed At', 'Validated At', 'Confirmation Category',
+  'Review Blockers', 'Validation Warnings', 'Phone Match', 'Manual Decision',
+  'Credible Candidate Count', 'Competing Identity Count', 'Review Entered Member ID', 'Review Registration Name',
+  'Suggested Member ID', 'Suggested Member Name', 'Suggested Match Status', 'Suggested ID Edit Distance',
+  'Suggested Name Similarity', 'Suggested Email Match', 'Suggested Phone Match', 'Suggested College Match', 'Suggested Membership Eligibility',
 ]
 
 export function exportCsv(data: Registrations, members: Member[], results: Result[], decisions: ReadonlyMap<number, Decision>,
@@ -16,6 +21,9 @@ export function exportCsv(data: Registrations, members: Member[], results: Resul
     const auto = results[index]
     const final = outcome(auto, decisions.get(index))
     const member = final.match === undefined ? undefined : members[final.match.member]
+    const review = final.status === 'MANUAL_REVIEW'
+    const suggestion = review ? auto.suggested : undefined
+    const suggested = suggestion ? members[suggestion.member] : undefined
     return [
       ...data.headers.map((_, i) => registration.row[i] ?? ''),
       final.status, auto.status, final.manual ? 'MANUAL' : 'AUTOMATIC',
@@ -24,6 +32,13 @@ export function exportCsv(data: Registrations, members: Member[], results: Resul
       member?.id ?? '', member?.name ?? '', member?.college ?? '', member?.status ?? '', member?.year ?? '', member?.grade ?? '',
       final.match?.id ?? '', final.match?.name.score ?? '', final.match?.email ?? '', final.match?.college ?? '',
       auto.duplicate ? 'YES' : 'NO', auto.candidateCount, final.manual?.notes ?? '', final.manual?.at ?? '', validatedAt, final.category ?? '',
+      final.reasons.filter(r => r.kind === 'issue').map(r => r.text).join('; '),
+      final.reasons.filter(r => r.kind === 'warning').map(r => r.text).join('; '),
+      final.match?.phone ?? '', final.manual?.status ?? '',
+      auto.credibleCount, auto.competingCount, review ? registration.memberId : '', review ? registration.name : '',
+      suggested?.id ?? '', suggested?.name ?? '', suggestion ? suggestion.credible ? 'UNVERIFIED' : 'UNVERIFIED_WEAK_SUGGESTION' : '',
+      suggested ? membershipIdDistance(registration.memberId, suggested.id) ?? '' : '',
+      suggestion?.name.score ?? '', suggestion?.email ?? '', suggestion?.phone ?? '', suggestion?.college ?? '', suggestion?.eligibility ?? '',
     ]
   })
   // Quoting handles delimiters. Excel-safe mode additionally treats formula-like cells as literal text.

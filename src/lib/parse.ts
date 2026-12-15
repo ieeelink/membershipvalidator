@@ -1,5 +1,5 @@
 import Papa from 'papaparse'
-import { clean, header } from './normalize'
+import { clean, header, words } from './normalize'
 import type { Member, Registrations } from './types'
 
 const registrationFields = {
@@ -80,8 +80,14 @@ export async function readWorkbook(buffer: ArrayBuffer) {
   }
 }
 
+export interface MasterImport {
+  members: Member[]
+  schoolColumnFound: boolean
+  usableSchoolCount: number
+}
+
 export function parseMembers(rows: string[][],
-  numericText = (_row: number, _column: number, formatted: string) => formatted): Member[] {
+  numericText = (_row: number, _column: number, formatted: string) => formatted): MasterImport {
   const { row: start, get } = findHeader(rows, masterFields, ['id', 'first', 'last', 'status', 'year'])
   const members: Member[] = []
   for (let index = start + 1; index < rows.length; index++) {
@@ -102,5 +108,5 @@ export function parseMembers(rows: string[][],
     if ([member.id, member.name, member.email].some(Boolean)) members.push(member)
   }
   if (!members.length) throw new Error('The worksheet contains no membership records.')
-  return members
+  return { members, schoolColumnFound: get('college') >= 0, usableSchoolCount: members.filter(member => words(member.college)).length }
 }
